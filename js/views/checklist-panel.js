@@ -1,6 +1,6 @@
 import { state, isMom, subjectOf } from '../state.js';
 import { esc, toast, showError, modal, popPoints, confirmDialog } from '../ui.js';
-import { watchChecklist, setItemDone, approveItem, returnItem, grantBonus, removeItem } from '../store/checklist.js';
+import { watchChecklist, setItemDone, approveItem, returnItem, grantBonus, removeItem, canBackfill, backfillItem, BACKFILL_DAYS } from '../store/checklist.js';
 import { todayStr, labelMD, dueTag } from '../utils/date.js';
 import { isLateDone, isOverdueNow, latePoints } from '../utils/timed.js';
 import { needOnline } from '../net.js';
@@ -97,19 +97,24 @@ export function mountChecklistPanel(el, { kid, date }) {
           <div class="item-title">${esc(it.title)}</div>
           <div class="item-meta">
             ${it.sourceType === 'words' ? wordsTag(it) : it.sourceType === 'routine' ? '<span class="tag">每日</span>' : `<span class="subj-tag" style="--s:${esc(subjectOf(it.subject).color)}">${esc(subjectOf(it.subject).name)}</span>`}
+            ${it.backfilled ? '<span class="tag tag-ok">👩 媽媽補登</span>' : ''}
             ${it.missed ? (it.carriedTo ? `<span class="tag tag-bad">⏰ ${it.carriedTo === 'overdue' ? '沒完成，本週進度已逾期' : `沒完成，已順延到 ${labelMD(it.carriedTo)}`}</span>` : '<span class="tag tag-bad">↪ 已改期／取消</span>') : STATUS[it.review] || ''}
             ${it.carriedFrom && !it.missed ? `<span class="tag tag-bad">⏰ 順延自 ${labelMD(it.carriedFrom)}</span>` : ''}
             ${it.due && !it.missed && it.review !== 'approved' ? dueTag(it.due) : ''}
             ${it.dueTime && !it.missed ? (isLateDone(it) ? '<span class="tag tag-bad">⏰ 逾時完成・點數減半</span>' : isOverdueNow(it) ? `<span class="tag tag-bad">⏰ 已過 ${esc(it.dueTime)}</span>` : (it.done || it.review === 'approved') ? `<span class="tag tag-ok">⏰ 準時完成</span>` : `<span class="tag tag-wait">⏰ ${esc(it.dueTime)} 前完成</span>`) : ''}
           </div>
-          ${it.missed && mom ? `<div class="item-note">${it.carriedTo ? '這天沒有完成' : '這一項改到其他天或取消了'}，還是算在這天的清單裡，所以這天不算全部完成。</div>` : ''}
+          ${it.missed && mom ? `<div class="item-note">${it.carriedTo ? '這天沒有完成' : '這一項改到其他天或取消了'}，還是算在這天的清單裡，所以這天不算全部完成。${canBackfill(it) ? '如果當天其實有做，可以按「補登完成」。' : ''}</div>` : ''}
           ${it.carriedFrom && !it.missed && !it.done && it.review !== 'approved' ? `<div class="item-note">⏰ ${labelMD(it.carriedFrom)} 沒完成的作業，今天記得要完成喔！</div>` : ''}
           ${it.dueTime && !it.missed && isOverdueNow(it) ? `<div class="item-note">已經過了 ${esc(it.dueTime)}，現在完成只有一半點數（+${latePoints(it.points)}），今天也不能拿全部完成的獎勵。</div>` : ''}
           ${it.review === 'returned' && it.returnNote ? `<div class="item-note">💬 ${esc(it.returnNote)}</div>` : ''}
+          ${it.backfilled && it.backfillNote ? `<div class="item-note">👩 ${esc(it.backfillNote)}</div>` : ''}
         </div>
         <span class="pts">${isLateDone(it) || (it.dueTime && isOverdueNow(it)) ? `+${it.review === 'approved' && it.awarded != null ? it.awarded : latePoints(it.points)} <s class="muted">${it.points || 0}</s>` : `+${it.points || 0}`}</span>
-        ${mom && it.missed && it.review !== 'approved' ? `
-          <div class="item-actions"><button class="btn btn-sm btn-ghost" data-act="removeMissed" data-id="${it.id}">從這天移除</button></div>` : ''}
+        ${mom && (canBackfill(it) || (it.missed && it.review !== 'approved')) ? `
+          <div class="item-actions">
+            ${canBackfill(it) ? `<button class="btn btn-sm btn-ok" data-act="backfill" data-id="${it.id}">✓ ${it.review === 'approved' ? '補登準時' : '補登完成'}</button>` : ''}
+            ${it.missed && it.review !== 'approved' ? `<button class="btn btn-sm btn-ghost" data-act="removeMissed" data-id="${it.id}">從這天移除</button>` : ''}
+          </div>` : ''}
         ${mom && it.review === 'pending' && !it.missed ? `
           <div class="item-actions">
             <button class="btn btn-sm btn-ok" data-act="approve" data-id="${it.id}">核可</button>
@@ -147,6 +152,29 @@ export function mountChecklistPanel(el, { kid, date }) {
           b.disabled = true;
           await setItemDone(it.id, done);
           if (done) popPoints(b, `+${it.dueTime && isOverdueNow(it) ? latePoints(it.points) : it.points || 0} ⭐`);
+          break;
+        }
+        case 'backfill': {
+          needOnline('補登');
+          const approvedLate = it.review === 'approved';
+          const r = await modal({
+            title: `補登「${it.title}」`,
+            html: `<p>${labelMD(it.date)} 其實有完成，只是忘了按？補登後：</p>
+              <ul class="small">
+                <li>記成那天${it.dueTime ? `在 ${esc(it.dueTime)} 前` : ''}準時完成並核可，${approvedLate ? `補回逾時少給的 ${(it.points || 0) - (it.awarded || 0)} 點` : `入帳 +${it.points || 0} 點`}</li>
+                ${it.missed && it.carriedTo ? `<li>撤銷順延：作業回到 ${labelMD(it.date)}，之後日期多出來的這一項會移除</li>` : ''}
+                <li>那天其他項目也都完成的話，會補發全部完成獎勵</li>
+                <li>孩子會看到「👩 媽媽補登」</li></ul>
+              <label class="field"><span>原因（選填）</span><input name="note" maxlength="200" placeholder="例如：當天有做，忘了按"></label>
+              <p class="muted small">只能補登前 ${BACKFILL_DAYS} 天內的項目。</p>`,
+            buttons: [{ id: 'cancel', label: '取消' }, { id: 'ok', label: '補登', kind: 'primary' }]
+          });
+          if (r.id !== 'ok') return;
+          b.disabled = true;
+          const res = await backfillItem(it.id, r.data.note).catch((e) => { if (e.code === 'backfill/done-later') { toast(e.message); return null; } throw e; });
+          if (!res) return;
+          toast(`已補登：${it.title}${res.added ? ` +${res.added}` : ''}${res.restored ? '（已撤銷順延）' : ''}`, 'ok');
+          bonusTried = false;
           break;
         }
         case 'removeMissed':

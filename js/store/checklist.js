@@ -1,8 +1,8 @@
-import { db, query, where, onSnapshot, getDoc, runTransaction, updateDoc, deleteDoc, serverTimestamp } from '../firebase.js';
+import { db, query, where, onSnapshot, getDoc, runTransaction, updateDoc, deleteDoc, serverTimestamp, deleteField, Timestamp } from '../firebase.js';
 import { fcol, fdoc, docs } from './paths.js';
 import { watchRoutines } from './routines.js';
 import { watchTasksOnDate } from './tasks.js';
-import { todayStr, weekday } from '../utils/date.js';
+import { todayStr, weekday, addDays, labelMD } from '../utils/date.js';
 import { state } from '../state.js';
 import { watchWordLists, WORD_DEFAULTS } from './words.js';
 import { isLateDone, latePoints, taipeiStamp, deadlineOf } from '../utils/timed.js';
@@ -83,7 +83,8 @@ export function watchChecklist(kidId, date, { canReconcile, onItems, onError }) 
         // 來源不見了（改期、退回重排、刪除）：不刪掉，標成「已改期／取消」；每日單字只是當天沒做，不用標
         if (it.sourceType !== 'words' && !it.missed && !tried.has('m' + it.id)) {
           tried.add('m' + it.id);
-          updateDoc(fdoc('items', it.id), { missed: true }).catch(onError);
+          // 剛被刪掉的項目（例如媽媽補登撤銷順延）不用標，忽略「找不到」
+          updateDoc(fdoc('items', it.id), { missed: true }).catch((e) => { if (e && e.code !== 'not-found') onError(e); });
         }
         continue;
       }
@@ -175,6 +176,79 @@ export async function approveItem(id) {
         refId: id, createdAt: serverTimestamp(), createdBy: 'mom'
       });
     }
+  });
+}
+
+// ---------- 媽媽補登：前幾天忘了按完成 ----------
+export const BACKFILL_DAYS = 3;
+
+/** 這一項可不可以補登：前 3 天內、不是每日單字、還沒準時完成並核可；順延走的作業可以，被改期或取消的不行 */
+export function canBackfill(it, today = todayStr()) {
+  if (!it || it.sourceType === 'words' || it.backfilled) return false;
+  if (!(it.date < today && it.date >= addDays(today, -BACKFILL_DAYS))) return false;
+  if (it.missed && !it.carriedTo) return false;
+  return !(it.review === 'approved' && !isLateDone(it));
+}
+
+/**
+ * 媽媽補登：這一項記成「那天準時完成並核可」。一個交易內完成：
+ * - 項目：完成、核可、不算逾時，標記 backfilled（孩子看得到「媽媽補登」）
+ * - 點數：還沒入帳就入全額；之前逾時減半入帳的，另外補差額（流水帳只新增、不修改）
+ * - 被順延的作業：日期改回那天、順延紀錄退回，之後日期因為順延多出來的項目刪除
+ * 回傳 { added: 入帳點數, restored: 是否撤銷了順延 }
+ */
+export async function backfillItem(id, note = '') {
+  const ref = fdoc('items', id);
+  return runTransaction(db, async (tx) => {
+    const s = await tx.get(ref);
+    if (!s.exists()) throw new Error('項目不存在');
+    const it = s.data();
+    if (!canBackfill(it)) throw new Error(`只能補登前 ${BACKFILL_DAYS} 天內、還沒完成的項目`);
+    const tref = it.sourceType === 'task' ? fdoc('tasks', it.sourceId) : null;
+    const t = tref ? await tx.get(tref) : null;
+    const task = t && t.exists() ? t.data() : null;
+
+    // 被順延的作業：找出之後因為順延多出來的項目（順延過的日期＋目前的日期）
+    let later = [];
+    if (task && it.missed && it.carriedTo) {
+      const days = [...new Set([...(task.carriedFrom || []).filter((d) => d > it.date), task.date].filter((d) => d && d > it.date))];
+      const refs = days.map((d) => fdoc('items', itemId(it.kidId, d, it.sourceId)));
+      const snaps = await Promise.all(refs.map((r) => tx.get(r)));
+      const doneLater = snaps.find((x) => x.exists() && (x.data().done || ['pending', 'approved'].includes(x.data().review)));
+      if (doneLater) throw Object.assign(new Error(`這一項已經在 ${labelMD(doneLater.data().date)} 完成了，不用補登`), { code: 'backfill/done-later' });
+      later = snaps.filter((x) => x.exists()).map((x) => x.ref);
+    }
+
+    const lref = fdoc('ledger', `task_${id}`);
+    const l = await tx.get(lref);
+    const points = Number(it.points) || 0;
+    const already = l.exists() ? Number(l.data().amount) || 0 : 0;
+    const add = Math.max(0, points - already);
+    const md = it.date.slice(5).replace('-', '/').replace(/^0/, '').replace('/0', '/');
+    const reason = String(note || '').trim().slice(0, 200);
+
+    // 項目：那天準時完成（完成時間記成指定時間；沒有指定時間就記那天 20:00）
+    const at = Timestamp.fromDate(new Date(`${it.date}T${it.dueTime || '20:00'}:00+08:00`));
+    tx.update(ref, {
+      done: true, doneAt: at, review: 'approved', returnNote: '', approvedAt: serverTimestamp(), late: false, awarded: points,
+      missed: false, carriedTo: deleteField(), backfilled: true, backfillNote: reason, backfilledAt: serverTimestamp()
+    });
+    if (!l.exists()) {
+      tx.set(lref, { kidId: it.kidId, amount: points, type: 'task', title: `${it.title}（媽媽補登 ${md}）`, date: it.date, refId: id, createdAt: serverTimestamp(), createdBy: 'mom' });
+    } else if (add > 0) {
+      tx.set(fdoc('ledger', `backfill_${id}`), { kidId: it.kidId, amount: add, type: 'task', title: `${it.title}（媽媽補登準時，補回 ${add} 點）`, date: it.date, refId: id, createdAt: serverTimestamp(), createdBy: 'mom' });
+    }
+    // 撤銷順延
+    if (task) {
+      const patch = { itemApproved: true, updatedAt: serverTimestamp() };
+      if (it.missed && it.carriedTo) {
+        const kept = (task.carriedFrom || []).filter((d) => d < it.date);
+        Object.assign(patch, { date: it.date, carriedFrom: kept, carryCount: kept.length });
+      }
+      tx.update(tref, patch);
+      later.forEach((r) => tx.delete(r));
+    }
+    return { added: add, restored: !!(task && it.missed && it.carriedTo) };
   });
 }
 

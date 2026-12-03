@@ -453,3 +453,13 @@ test('照顧紀錄：只有媽媽裝置能讀寫；孩子的裝置讀不到紀�
   await assertFails(getDoc(doc(a, F, 'private/care')));
   await assertFails(getDoc(doc(db('stranger'), F, 'momLogs/kidA_2026-11-19')));
 });
+
+test('媽媽補登：只有媽媽能標成補登、核可；孩子的裝置不行', async () => {
+  const { Timestamp } = await import('firebase/firestore');
+  const a = doc(db('a'), F, 'items/kidA_2026-11-08_t1');
+  const at = Timestamp.fromDate(new Date('2026-11-08T12:00:00Z'));
+  await assertFails(updateDoc(a, { done: true, doneAt: at, review: 'approved', backfilled: true, late: false }));
+  await assertFails(updateDoc(a, { done: true, doneAt: serverTimestamp(), review: 'pending', backfilled: true }));
+  await assertSucceeds(updateDoc(doc(db('mom'), F, 'items/kidA_2026-11-08_t1'), { done: true, doneAt: at, review: 'approved', late: false, awarded: 3, backfilled: true, backfillNote: '忘了按' }));
+  await assertFails(setDoc(doc(db('a'), F, 'ledger/backfill_kidA_2026-11-08_t1'), { kidId: 'kidA', amount: 3, type: 'task', title: 'x' }));
+});

@@ -15,6 +15,7 @@ export const deadlineOf = (it) => (it && isTime(it.dueTime) ? `${it.date} ${it.d
 export function isLateDone(it) {
   const dl = deadlineOf(it);
   if (!dl || !(it.done || it.review === 'pending' || it.review === 'approved')) return false;
+  if (it.backfilled) return false;                 // 媽媽補登：算那天準時完成
   if (it.late != null) return !!it.late;           // 核可時已經判定過
   return taipeiStamp(it.doneAt || new Date()) > dl;
 }
