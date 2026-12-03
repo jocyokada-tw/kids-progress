@@ -35,3 +35,11 @@ test('逾時點數：一半，無條件捨去', () => {
   assert.deepEqual([0, 1, 2, 3, 4, 5].map(latePoints), [0, 0, 1, 1, 2, 2]);
   assert.ok(isTime('18:30')); assert.ok(!isTime('25:00')); assert.ok(!isTime(''));
 });
+
+test('媽媽補登的項目算那天準時完成', async () => {
+  const { isLateDone } = await import('../js/utils/timed.js');
+  const late = { date: '2026-11-09', dueTime: '18:30', done: true, review: 'approved', doneAt: new Date('2026-11-10T01:00:00Z') };
+  assert.equal(isLateDone(late), true);
+  assert.equal(isLateDone({ ...late, backfilled: true }), false);
+  assert.equal(isLateDone({ ...late, late: true, backfilled: true }), false);
+});
