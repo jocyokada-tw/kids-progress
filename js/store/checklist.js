@@ -252,6 +252,13 @@ export async function backfillItem(id, note = '') {
   });
 }
 
+/** 從排程直接補登一項進度：確保那天的清單項目存在，再補登（task 是存檔後的進度資料，要有 id） */
+export async function backfillTask(task, date, note = '') {
+  const id = itemId(task.kidId, date, task.id);
+  await createItem(id, task.kidId, date, { sourceType: 'task', sourceId: task.id, title: task.title, points: task.points, order: 1000, subject: task.subject || '', dueTime: task.dueTime || '' });
+  return backfillItem(id, note);
+}
+
 /** 發放「全部完成」額外獎勵（流水帳 ID 固定，每天最多一次；是否全部完成由 watchChecklist 判斷） */
 export async function grantBonus(kidId, date, bonus) {
   if (!(bonus > 0)) return false;
