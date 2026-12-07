@@ -4,6 +4,7 @@ import { watchTasksRange, createTasks, kidUpdateTask, momSaveTask, deleteTask, w
 import { watchEvents, eventsOn, saveEvent, skipEventOn, deleteEvent } from '../store/events.js';
 import { todayStr, addDays, weekStart, range, labelMD, weekday, isDateStr, WEEKDAYS, dueTag } from '../utils/date.js';
 import { TASK_STATUS } from './home.js';
+import { backfillTask, BACKFILL_DAYS } from '../store/checklist.js';
 
 const WD_ORDER = [1, 2, 3, 4, 5, 6, 0];
 export const timeRange = (e) => (e.start ? `${e.start}${e.end ? '–' + e.end : ''}` : '');
@@ -113,10 +114,12 @@ export function mountSchedule(el, { kid }) {
   /** 媽媽可以把本週進度移到的週：從「這一項原本那週」和「本週」較早的一週，到本週之後 4 週 */
   function weekOptions(cur) {
     const thisW = weekStart(today);
-    const from = cur && cur < thisW ? cur : thisW;
+    // 媽媽可以把進度移回前 4 週（例如照實際完成的那天補登）
+    const back = addDays(thisW, -28);
+    const from = cur && cur < back ? cur : back;
     const out = [];
     for (let w = from; w <= addDays(thisW, 28); w = addDays(w, 7)) {
-      const tag = w === thisW ? '本週 ' : w === addDays(thisW, 7) ? '下週 ' : w < thisW ? '已過 ' : '';
+      const tag = w === thisW ? '本週 ' : w === addDays(thisW, 7) ? '下週 ' : w === addDays(thisW, -7) ? '上週 ' : w < thisW ? '已過 ' : '';
       out.push({ value: w, label: `${tag}${labelMD(w)}–${labelMD(addDays(w, 6))}` });
     }
     return out;
@@ -169,14 +172,15 @@ export function mountSchedule(el, { kid }) {
 
   /** 選一天（本週進度用）。minDate 之前的日子不能選 */
   async function pickDay(t, minDate, extraButtons = []) {
-    const opts = weekDays(t).filter((d) => d >= minDate && (!t.due || d <= t.due)).map((d) => ({ value: d, label: labelMD(d) }));
+    // 媽媽：這週每一天都能選（包括已經過去的日子、期限之後），照實際完成的那天排
+    const opts = weekDays(t).filter((d) => mom || (d >= minDate && (!t.due || d <= t.due))).map((d) => ({ value: d, label: labelMD(d) }));
     if (!opts.length) { toast(t.due && t.due < today ? '已經過了期限，請媽媽處理' : '這週已經過完了'); return { id: 'cancel' }; }
     return modal({
       title: `「${t.title}」要排在哪一天？`,
       html: `<p><span class="subj-tag" style="--s:${esc(subjectOf(t.subject).color)}">${esc(subjectOf(t.subject).name)}</span> ${t.points ? `<span class="pts">+${t.points}</span>` : ''}</p>
         ${t.note ? `<p class="pre muted">${esc(t.note)}</p>` : ''}
         ${chipRadios('date', opts, t.date && opts.some((o) => o.value === t.date) ? t.date : null)}
-        ${t.due ? `<p>${dueTag(t.due, today)}　只能排在期限當天或之前</p>` : ''}
+        ${t.due ? `<p>${dueTag(t.due, today)}${mom ? (t.due < today ? '　孩子已經不能自己排；你可以照實際完成的日子排' : '') : '　只能排在期限當天或之前'}</p>` : ''}
         ${mom ? '' : '<p class="muted small">⚠️ 想清楚再排喔！排好之後不能自己改日期，只有媽媽可以退回重排。</p>'}`,
       buttons: [...extraButtons, { id: 'ok', label: '排好了', kind: 'primary' }],
       validate: (id, d) => (id === 'ok' && !d.date ? '請選一天' : null)
@@ -196,8 +200,9 @@ export function mountSchedule(el, { kid }) {
         const r = await modal({
           title: `逾期未安排：${t.title}`,
           html: `<p class="muted">這是 ${labelMD(t.week)}–${labelMD(t.weekEnd)} 那週的進度，孩子沒有排日期。</p>`,
-          buttons: [{ id: 'delete', label: '刪除', kind: 'danger' }, { id: 'next', label: '移到下週' }, { id: 'this', label: '移到本週', kind: 'primary' }]
+          buttons: [{ id: 'delete', label: '刪除', kind: 'danger' }, { id: 'edit', label: '修改內容／排日期' }, { id: 'next', label: '移到下週' }, { id: 'this', label: '移到本週', kind: 'primary' }]
         });
+        if (r.id === 'edit') return openMomEdit(t);
         if (r.id === 'this') { await moveWeeklyTo(t.id, thisW, addDays(thisW, 6)); toast('已移到本週'); }
         if (r.id === 'next') { await moveWeeklyTo(t.id, addDays(thisW, 7), addDays(thisW, 13)); toast('已移到下週'); }
         if (r.id === 'delete' && await confirmDialog(`刪除「${t.title}」？`, { danger: true, okLabel: '刪除' })) await deleteTask(t.id);
@@ -300,7 +305,12 @@ export function mountSchedule(el, { kid }) {
         <label class="field"><span>期限（選填）</span><input name="due" type="date" value="${esc(t.due || '')}"><span class="field-hint">有期限的作業會在期限前兩天開始提醒；過了期限還沒完成會通知媽媽。</span></label>
         <label class="field"><span>指定完成時間（選填）</span><input name="dueTime" type="time" value="${esc(t.dueTime || '')}"><span class="field-hint">超過這個時間才送出：點數減半，當天也不能拿全部完成的獎勵。時間前 30 分鐘會提醒孩子。</span></label>
         <label class="field"><span>說明</span><textarea name="note" rows="2" maxlength="200">${esc(t.note)}</textarea></label>
-        <label class="field"><span>💬 給孩子的建議（孩子看得到）</span><textarea name="momNote" rows="2" maxlength="200">${esc(t.momNote)}</textarea></label>`,
+        <label class="field"><span>💬 給孩子的建議（孩子看得到）</span><textarea name="momNote" rows="2" maxlength="200">${esc(t.momNote)}</textarea></label>
+        ${t.itemApproved ? '' : `<div class="bf-box">
+          <label class="switch-row"><span>✓ 這天已經完成了（補登）</span><span class="switch"><input type="checkbox" name="backfill"><span></span></span></label>
+          <span class="field-hint">選好上面的日期再打開：記成那天準時完成並入帳。限前 ${BACKFILL_DAYS} 天內的日期；今天的請在清單上核可。</span>
+          <input class="cnote" name="bfNote" maxlength="200" placeholder="補登原因（選填），例如：當天有做，忘了按">
+        </div>`}`,
       buttons: [
         { id: 'delete', label: '刪除', kind: 'danger' },
         t.kind === 'weekly'
@@ -324,10 +334,15 @@ export function mountSchedule(el, { kid }) {
           if (!d.title) return '請填寫內容';
           const wk = d.week || t.week;
           if (d.date && (!isDateStr(d.date) || d.date < wk || d.date > addDays(wk, 6))) return '日期要在選的那一週內，或留空讓孩子自己排';
-          if (d.due && d.due < wk) return '期限不能早於那一週的週一';
+          // 期限有改才檢查（已經過期限、照實際完成日期補排的作業，期限維持原樣也能存）
+          if (d.due && d.due !== (t.due || '') && d.due < wk) return '期限不能早於那一週的週一';
         } else if (!d.title || !isDateStr(d.date)) return '請填寫內容與日期';
         if (!(Number(d.points) >= 0)) return '點數必須是 0 以上的數字';
-        if (d.due && d.due < d.week) return '期限不能早於那一週的週一';
+        if (d.backfill === 'on' && id === 'ok') {
+          if (!isDateStr(d.date)) return '補登要先選完成的日期';
+          if (d.date >= today) return '今天（或之後）的請在清單上勾選核可，不用補登';
+          if (d.date < addDays(today, -BACKFILL_DAYS)) return `只能補登前 ${BACKFILL_DAYS} 天內的日期`;
+        }
         return null;
       }
     });
@@ -345,6 +360,11 @@ export function mountSchedule(el, { kid }) {
       const moved = t.kind === 'weekly' && r.data.week && r.data.week !== t.week;
       const patch = { ...(moved ? { week: r.data.week, weekEnd: addDays(r.data.week, 6) } : {}), title: r.data.title, date: r.data.date, note: r.data.note, momNote: r.data.momNote, subject: r.data.subject || '', points: Math.round(Number(r.data.points) || 0), due: r.data.due || '', dueTime: r.data.dueTime || '' };
       await momSaveTask(t.id, patch, r.id === 'reject' ? 'rejected' : 'approved');
+      if (r.id === 'ok' && r.data.backfill === 'on') {
+        const res = await backfillTask({ ...t, ...patch, id: t.id }, r.data.date, r.data.bfNote);
+        toast(`已補登：${labelMD(r.data.date)} 完成「${patch.title}」${res.added ? ` +${res.added}` : ''}`, 'ok');
+        return;
+      }
       toast(r.id === 'reject' ? '已退回' : moved ? `已換到 ${labelMD(r.data.week)} 那週${r.data.date ? '' : '，等孩子排日期'}` : '已確認', 'ok');
     } catch (e) { showError(e); }
   }

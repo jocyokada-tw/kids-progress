@@ -613,3 +613,4 @@ fieldset.pe legend { padding: 0 6px; font-weight: 600; }
   body.print-report .rp-table { font-size: 10pt; }
   body.print-report .rp h2 { break-after: avoid; }
 }
+.bf-box { margin: 6px 0 4px; padding: 10px 12px; border: 1px dashed var(--line); border-radius: 12px; }
