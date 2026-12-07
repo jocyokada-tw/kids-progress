@@ -368,6 +368,8 @@ export function mountSettings(el) {
           <label class="field"><span>週末記事錄整理點數</span><input name="weeklyPoints" type="number" inputmode="numeric" min="0" max="99" value="${c.weeklyPoints}"></label>
           <label class="field"><span>連續幾週提示我</span><input name="hintWeeks" type="number" inputmode="numeric" min="1" max="8" value="${c.hintWeeks}"></label>
         </div>
+        <label class="field"><span>記事錄哪天交</span><select class="select" name="weeklyDue">${[[1, '週一交（週六、週日可以完成）'], [2, '週二交（週六到週一可以完成）'], [3, '週三交（週六到週二可以完成）']].map(([v, l]) => `<option value="${v}" ${Number(c.weeklyDue || 2) === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+          <span class="field-hint">交的那天 00:00 起，上週的記事錄整理就不能再改、也不能按完成。</span></label>
         <div class="field"><span>輕鬆版的日子（只顯示基本版，可按「想多寫一點」）</span>${chipChecks('light', WD_ORDER.map((d) => ({ value: String(d), label: '週' + WEEKDAYS[d] })), (c.lightWeekdays || []).map(String))}</div>
         <p class="field-hint">基本＝心情＋學到；進階＝再寫「有趣的是」或「我想知道」其中一項；完整＝兩項都寫。點數只看有沒有填，送出後自動入帳，不用核可。補寫可以補同一週的上課日。</p>
         <button class="btn btn-primary" type="submit">儲存課後小記設定</button>
@@ -591,7 +593,7 @@ export function mountSettings(el) {
         await saveSettings({ journal: { ...(state.settings.journal || {}),
           kids: fd.getAll('kids').filter((k) => KIDS.includes(k)), schedule,
           points: { basic: n(d.basic, 0, 99), advanced: n(d.advanced, 0, 99), full: n(d.full, 0, 99) },
-          lateDeduct: n(d.lateDeduct, 0, 99), weeklyPoints: n(d.weeklyPoints, 0, 99), hintWeeks: n(d.hintWeeks, 1, 8), reminderTime: d.reminderTime, lightWeekdays: fd.getAll('light').map(Number) } });
+          lateDeduct: n(d.lateDeduct, 0, 99), weeklyPoints: n(d.weeklyPoints, 0, 99), hintWeeks: n(d.hintWeeks, 1, 8), weeklyDue: [1, 2, 3].includes(Number(d.weeklyDue)) ? Number(d.weeklyDue) : 2, reminderTime: d.reminderTime, lightWeekdays: fd.getAll('light').map(Number) } });
         toast('課後小記設定已儲存', 'ok');
       } else if (f.id === 'notifyForm') {
         const fd = new FormData(f);

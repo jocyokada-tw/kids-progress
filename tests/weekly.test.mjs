@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { journalSettings } from '../js/utils/journal.js';
-import { weekClasses, notesFor, needsLowPressure, pickStarters, starterInsert, weekSummary, sensitiveHints, semesterRange, notesCsv, weekliesCsv, isWeekend } from '../js/utils/weekly.js';
+import { weekClasses, notesFor, needsLowPressure, pickStarters, starterInsert, weekSummary, sensitiveHints, semesterRange, notesCsv, weekliesCsv, isWeekend, inWeeklyWindow, activeWeek, weeklyDueOf } from '../js/utils/weekly.js';
 
 const prompts = JSON.parse(readFileSync(new URL('../data/journalPrompts.json', import.meta.url), 'utf8'));
 // 測試用的課表（預設不開，所以這裡明確設定）：週二 數理1＋專題1、週四 專題1＋人文2、週五 數理1
@@ -110,4 +110,19 @@ test('學期範圍與 CSV', () => {
   assert.equal(lines[4], '2026-11-13,五,數理,,,,,,,,,,,0,,是,');
   const w = weekliesCsv([{ week: W, status: 'done', awarded: 3, sections: { humanities: { text: '朝代' }, project: { text: ' ' } } }], '2026-08-01', '2027-01-31');
   assert.deepEqual(w.trim().split('\r\n').slice(1), ['2026-11-09,人文,朝代,是,3']);
+});
+
+test('記事錄交的日子：週二交（預設）→ 週六到週一可以完成，週二 00:00 起不行；週一打開的是上週', () => {
+  assert.equal(weeklyDueOf({}), 2);
+  assert.equal(weeklyDueOf({ weeklyDue: 1 }), 1);
+  assert.equal(weeklyDueOf({ weeklyDue: 9 }), 2);
+  const ok = (d, due) => inWeeklyWindow(W, d, due);
+  assert.deepEqual(['2026-11-13', '2026-11-14', '2026-11-15', '2026-11-16', '2026-11-17'].map((d) => ok(d, 2)), [false, true, true, true, false]);
+  assert.deepEqual(['2026-11-15', '2026-11-16'].map((d) => ok(d, 1)), [true, false]);
+  assert.deepEqual(['2026-11-16', '2026-11-17', '2026-11-18'].map((d) => ok(d, 3)), [true, true, false]);
+  assert.equal(activeWeek('2026-11-14', 2), W);            // 週六：這週
+  assert.equal(activeWeek('2026-11-16', 2), W);            // 週一：上週（還沒交）
+  assert.equal(activeWeek('2026-11-17', 2), null);         // 週二：上週已經交了，這週還沒到週六
+  assert.equal(activeWeek('2026-11-16', 1), null);
+  assert.equal(activeWeek('2026-11-12', 2), null);
 });

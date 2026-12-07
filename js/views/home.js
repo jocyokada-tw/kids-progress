@@ -15,7 +15,7 @@ import { watchPendingRedemptions } from '../store/rewards.js';
 import { mountPushCard, shouldPromptPush } from './push-card.js';
 import { journalSettings, usesJournal, writableDates, isClassDay, catsOn, needsWriting } from '../utils/journal.js';
 import { watchNotes, watchWeekly } from '../store/journal.js';
-import { weekClasses, isWeekend } from '../utils/weekly.js';
+import { weekClasses, activeWeek, weeklyDueOf, DUE_LABEL } from '../utils/weekly.js';
 import { noteStatus } from './journal.js';
 import { careSettings, usesCare, morningDone, eveningDone } from '../utils/care.js';
 import { watchLog } from '../store/care.js';
@@ -153,16 +153,17 @@ export function mountHome(el, { kid }) {
           ${gentle ? '<br><span class="small">上完課了嗎？花 30 秒記一下就好 🙂</span>' : ''}</div>
         <button class="btn ${!isMom() && open.length ? 'btn-primary' : 'btn-ghost'}" data-go="/k/${kid}/journal">${isMom() ? '查看' : open.length ? '寫一下 ▶' : '看小記'}</button></div>`;
     }, (e) => showError(e, '讀取小記')));
-    // 週末：記事錄整理
-    const wk = weekStart(today);
-    if (isWeekend(wk, today) && weekClasses(jcfg, kid, wk).length) {
+    // 記事錄整理：週六到交的前一天（週二交的話，週一顯示上週的）
+    const wk = activeWeek(today, weeklyDueOf(jcfg));
+    const last = wk && wk !== weekStart(today);
+    if (wk && weekClasses(jcfg, kid, wk).length) {
       unsubs.push(watchWeekly(kid, wk, (w) => {
         const c = $('#weeklyCard');
         const done = w && w.status === 'done';
         c.hidden = false;
         c.innerHTML = `<div class="push-card"><span style="font-size:2rem">📒</span>
-          <div class="grow"><strong>記事錄整理</strong><br><span class="muted small">${done ? `✓ 這週整理好了${w.awarded ? ` +${w.awarded}` : ''}` : w ? '寫到一半' : `把這週的課整理一下${jcfg.weeklyPoints ? `（+${jcfg.weeklyPoints} 點）` : ''}`}</span></div>
-          <button class="btn ${!isMom() && !done ? 'btn-primary' : 'btn-ghost'}" data-go="/k/${kid}/weekly">${isMom() || done ? '查看' : w ? '繼續 ▶' : '開始 ▶'}</button></div>`;
+          <div class="grow"><strong>記事錄整理${last ? `（上週・${DUE_LABEL[weeklyDueOf(jcfg)]}交）` : ''}</strong><br><span class="muted small">${done ? `✓ ${last ? '上週' : '這週'}整理好了${w.awarded ? ` +${w.awarded}` : ''}` : w ? '寫到一半' : `把${last ? '上週' : '這週'}的課整理一下${jcfg.weeklyPoints ? `（+${jcfg.weeklyPoints} 點）` : ''}`}${last && !done ? `<br>⏰ ${today === addDays(wk, 5 + weeklyDueOf(jcfg)) ? '今天是最後一天，' : ''}${DUE_LABEL[weeklyDueOf(jcfg)]} 00:00 前要按完成` : ''}</span></div>
+          <button class="btn ${!isMom() && !done ? 'btn-primary' : 'btn-ghost'}" data-go="/k/${kid}/weekly/${wk}">${isMom() || done ? '查看' : w ? '繼續 ▶' : '開始 ▶'}</button></div>`;
       }, (e) => showError(e, '讀取整理')));
     }
   }

@@ -30,7 +30,7 @@
 | `tts/{雜湊}` | 雲端語音快取（伺服器寫入，裝置只能讀單筆） | `text`, `audio`（base64 MP3）, `createdAt` |
 | `meta/ttsUsage` | 雲端語音每日用量（伺服器專用） | `date`, `chars` |
 | `classNotes/{kidId}_{日期}` | 課後小記（設定的上課日） | 孩子寫：`skipped`（今天休息）, `classes: { humanities\|math_science\|project: { mood, moodDetail, followUpAnswer, boringReason, boringAnswer, learned, interesting, question, projectProgress } }`（每一類課各自紀錄；舊資料的 `memorable`＋最外層欄位＋`extraCategory`／`extraText` 讀取時會轉成這個格式）；伺服器寫：`levels: { 類別: basic\|advanced\|full\|null }`, `level`（最高的一堂）, `awarded`（已入帳點數，每一類課分開算再加總）, `onTheDay`；媽媽寫：`momComment`, `momCommentAt` |
-| `weeklyJournals/{kidId}_{週一}` | 週末記事錄整理 | 孩子寫：`sections: { 類別: { text } }`, `status: draft\|done`, `submittedAt`；伺服器寫：`awarded`（週六、週日送出且有內容才入帳一次） |
+| `weeklyJournals/{kidId}_{週一}` | 週末記事錄整理 | 孩子寫：`sections: { 類別: { text } }`, `status: draft\|done`, `submittedAt`；伺服器寫：`awarded`（在「那週週六～交的前一天」送出且有內容才入帳一次；交的日子是 `meta/settings.journal.weeklyDue`：1 週一、2 週二（預設）、3 週三） |
 | `customStarters/{kidId}` | 孩子自訂的開頭句 | `list: [{ id, category, text }]` |
 | `meta/journalPrompts` | 課後小記的提示文字（可省略，沒有就用 `data/journalPrompts.json`） | 和 `data/journalPrompts.json` 相同格式 |
 | `momLogs/{kidId}_{日期}` | 照顧紀錄（**只有媽媽裝置能讀寫**） | `meds: { 藥物id: { status: taken\|skipped, at: 'HH:MM', note } }`, `mood: { score: 1-5, note }`, `learning: { score: 1-5, note }`, `observed: { list: [副作用], note }`, `sleep: { bed, wake, note }`（記在上床那天，起床時間隔天早上補） |

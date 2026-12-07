@@ -18,6 +18,7 @@ export const JOURNAL_DEFAULTS = {
   points: { basic: 1, advanced: 2, full: 3 },
   lateDeduct: 0,          // 補寫時少給幾點（預設 0：和當天相同）
   weeklyPoints: 3,        // 週末整理（第二階段）
+  weeklyDue: 2,           // 記事錄哪天交（1 週一、2 週二、3 週三）：週六到交的前一天可以完成
   reminderTime: '18:30',
   lightWeekdays: [5],     // 輕鬆版的日子（只顯示基本版）
   hintWeeks: 2            // 第二階段：連續幾週出現類似回應時提示媽媽
