@@ -489,3 +489,19 @@ test('照顧紀錄提醒：還沒開啟不提醒；到時間還沒記才提醒�
   s = await loadSettings('home');
   assert.deepEqual(await careReminder('home', s, at('2026-11-21', '07:30')), []);
 });
+
+test('記事錄整理：週二交（預設）週一還能入帳、週二不行；設成週一交則週一不行', async () => {
+  const { onWeeklyWritten } = await import('../functions/journal.js');
+  const put = async (id, data, now) => {
+    const ref = db.doc(`${F}/weeklyJournals/${id}`);
+    await ref.set(data, { merge: true });
+    await onWeeklyWritten('home', id, null, (await ref.get()).data(), now);
+    return (await ref.get()).data();
+  };
+  const w = (week) => ({ kidId: 'kidA', week, sections: { humanities: { text: '朝代' } }, status: 'done' });
+  assert.equal((await put('kidA_2026-11-09', w('2026-11-09'), at('2026-11-16'))).awarded, 3);          // 週一
+  assert.equal((await put('kidA_2026-11-16', w('2026-11-16'), at('2026-11-24'))).awarded, undefined);  // 隔週週二
+  await db.doc(`${F}/meta/settings`).set({ journal: { ...JOURNAL_FIXTURE, weeklyDue: 1 } }, { merge: true });
+  assert.equal((await put('kidA_2026-11-23', w('2026-11-23'), at('2026-11-30'))).awarded, undefined);  // 週一交 → 週一已經不行
+  assert.equal((await put('kidA_2026-11-30', w('2026-11-30'), at('2026-12-06'))).awarded, 3);          // 週日可以
+});

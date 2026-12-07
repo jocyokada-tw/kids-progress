@@ -109,7 +109,7 @@ export async function awardWeekly(fid, id, now = taipeiNow()) {
     if (!s.exists) return 0;
     const w = s.data();
     if (w.status !== 'done' || w.awarded || id !== `${w.kidId}_${w.week}` || !(pts > 0)) return 0;
-    if (!hasClasses(cfg, w.kidId) || !weekendWindow(w.week, now.date)) return 0;
+    if (!hasClasses(cfg, w.kidId) || !weekendWindow(w.week, now.date, cfg.weeklyDue)) return 0;
     if (!Object.values(w.sections || {}).some((x) => x && typeof x.text === 'string' && x.text.trim())) return 0;
     const lref = fam.collection('ledger').doc(`weeklyJournal_${id}`);
     if ((await tx.get(lref)).exists) return 0;

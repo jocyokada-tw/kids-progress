@@ -4,7 +4,7 @@ import { go } from '../router.js';
 import { todayStr, labelMD, labelRelative, weekStart, addDays } from '../utils/date.js';
 import { journalSettings, usesJournal, classesOn, isClassDay, isLightDay, writableDates, canWrite, levelOf, pointsFor, feelingInText, categoryOf, MOOD_EMOJI, noteClasses, classLevels, notePoints, dayProgress, catsOn, CLASS_FIELDS, needsWriting } from '../utils/journal.js';
 import { watchNotes, saveNote, setMomComment, loadPrompts, noteId } from '../store/journal.js';
-import { weekSummary, sensitiveHints, isWeekend } from '../utils/weekly.js';
+import { weekSummary, sensitiveHints, activeWeek, weeklyDueOf } from '../utils/weekly.js';
 
 export const LEVEL_LABEL = { basic: '基本', advanced: '進階', full: '完整' };
 const filled = (s) => typeof s === 'string' && s.trim().length > 0;
@@ -39,7 +39,7 @@ export function mountJournal(el, { kid, arg }) {
   }
 
   el.innerHTML = `<div class="page-head"><h1>📝 課後小記</h1>
-      <button class="btn btn-sm ${!mom && isWeekend(weekStart(today), today) ? 'btn-primary' : 'btn-ghost'}" data-go="/k/${kid}/weekly">📒 記事錄整理</button></div>
+      <button class="btn btn-sm ${!mom && activeWeek(today, weeklyDueOf(cfg)) ? 'btn-primary' : 'btn-ghost'}" data-go="/k/${kid}/weekly">📒 記事錄整理</button></div>
     <div id="jBody"><p class="empty">載入中…</p></div>`;
   el.querySelector('[data-go]').addEventListener('click', (e) => go(e.currentTarget.dataset.go));
   const body = el.querySelector('#jBody');

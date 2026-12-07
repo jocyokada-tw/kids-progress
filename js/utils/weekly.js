@@ -9,9 +9,22 @@ export const WEEKLY_PAGE_DEFAULTS = {
 };
 export const weeklyPage = (prompts) => ({ ...WEEKLY_PAGE_DEFAULTS, ...((prompts && prompts.weeklyPage) || {}) });
 
-/** 週末（週六、週日）才能送出整理 */
-export const weekendOf = (week) => [addDays(week, 5), addDays(week, 6)];
-export const isWeekend = (week, today) => today >= addDays(week, 5) && today <= addDays(week, 6);
+/**
+ * 記事錄哪天交（1＝週一、2＝週二、3＝週三，預設週二）。
+ * 可以按「完成」的時段：那週的週六，到交的前一天為止（例如週二交：週六～週一，週二 00:00 起不能再改）
+ */
+export const weeklyDueOf = (cfg) => ([1, 2, 3].includes(Number(cfg && cfg.weeklyDue)) ? Number(cfg.weeklyDue) : 2);
+export const DUE_LABEL = { 1: '週一', 2: '週二', 3: '週三' };
+export const WINDOW_LABEL = { 1: '週六、週日', 2: '週六到週一', 3: '週六到週二' };
+export const weeklyWindow = (week, due) => [addDays(week, 5), addDays(week, 5 + due)];
+export const inWeeklyWindow = (week, today, due = 2) => today >= addDays(week, 5) && today <= addDays(week, 5 + due);
+/** 今天可以完成的那份（這週或上週）；都不在時段內回傳 null */
+export function activeWeek(today, due = 2) {
+  for (const w of [weekStart(today), addDays(weekStart(today), -7)]) if (inWeeklyWindow(w, today, due)) return w;
+  return null;
+}
+/** 舊名稱（週二交時，週一也算） */
+export const isWeekend = (week, today) => inWeeklyWindow(week, today, 1);
 
 /** 這週每個類別上了幾堂：[{ category, count, dates }]（依類別順序） */
 export function weekClasses(cfg, kidId, week) {

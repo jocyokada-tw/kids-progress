@@ -6,6 +6,7 @@ export const JOURNAL_DEFAULTS = {
   points: { basic: 1, advanced: 2, full: 3 },
   lateDeduct: 0,
   weeklyPoints: 3,
+  weeklyDue: 2,
   reminderTime: '18:30',
   lightWeekdays: [5],
   hintWeeks: 2
@@ -40,11 +41,12 @@ export function weekStartOf(d) {
 }
 /** 這個孩子有開啟小記，而且課表裡有課 */
 export const hasClasses = (cfg, kidId) => (cfg.kids || []).includes(kidId) && ((cfg.schedule && cfg.schedule[kidId]) || []).some((c) => Number(c.count) > 0);
-/** week 是週一，today 是那週的週六或週日 */
-export function weekendWindow(week, today) {
+/** week 是週一，today 在「那週週六 ～ 交的前一天」之間（due：1 週一、2 週二、3 週三交，預設週二） */
+export function weekendWindow(week, today, due = 2) {
   if (weekStartOf(week) !== week) return false;
+  const d = [1, 2, 3].includes(Number(due)) ? Number(due) : 2;
   const add = (n) => { const x = new Date(week + 'T00:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
-  return today >= add(5) && today <= add(6);
+  return today >= add(5) && today <= add(5 + d);
 }
 
 // ---------- 每一類課各自紀錄（和 js/utils/journal.js 相同） ----------

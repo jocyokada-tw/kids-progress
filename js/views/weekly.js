@@ -3,7 +3,7 @@ import { esc, toast, showError, modal, copyText } from '../ui.js';
 import { go } from '../router.js';
 import { todayStr, labelMD, weekStart, addDays, isDateStr } from '../utils/date.js';
 import { journalSettings, usesJournal, categoryOf } from '../utils/journal.js';
-import { weekClasses, notesFor, needsLowPressure, pickStarters, starterInsert, isWeekend, weeklyPage } from '../utils/weekly.js';
+import { weekClasses, notesFor, needsLowPressure, pickStarters, starterInsert, weeklyPage, weeklyDueOf, inWeeklyWindow, activeWeek, DUE_LABEL, WINDOW_LABEL } from '../utils/weekly.js';
 import { watchNotes, loadPrompts, watchWeekly, watchWeeklies, saveWeeklyText, setWeeklyStatus, watchCustomStarters, saveCustomStarters } from '../store/journal.js';
 
 const filled = (s) => typeof s === 'string' && s.trim().length > 0;
@@ -14,7 +14,10 @@ export function mountWeekly(el, { kid, arg }) {
   const today = todayStr();
   const mom = isMom();
   const cfg = journalSettings(state.settings);
-  const week = isDateStr(arg) && weekStart(arg) === arg && arg <= today ? arg : weekStart(today);
+  const due = weeklyDueOf(cfg);
+  // 沒有指定哪一週：打開「現在可以完成的那份」（例如週二交，週一打開的是上週），否則是這週
+  const week = isDateStr(arg) && weekStart(arg) === arg && arg <= today ? arg : (activeWeek(today, due) || weekStart(today));
+  const inWindow = inWeeklyWindow(week, today, due);
   const cats = weekClasses(cfg, kid, week);
   const current = week === weekStart(today);
   let prompts = null, notes = null, weekly, weeklies = [], customs = [];
@@ -25,7 +28,7 @@ export function mountWeekly(el, { kid, arg }) {
 
   el.innerHTML = `<div class="page-head"><h1>📒 記事錄整理</h1>
       <button class="btn btn-sm btn-ghost no-print" data-act="toJournal">📝 小記</button></div>
-    <p class="muted no-print">${weekLabel(week)}${current ? '（這週）' : ''}</p>
+    <p class="muted no-print">${weekLabel(week)}${current ? '（這週）' : week === addDays(weekStart(today), -7) ? `（上週・${DUE_LABEL[due]}交）` : ''}</p>
     <div id="wBody"><p class="empty">載入中…</p></div>`;
   const body = el.querySelector('#wBody');
   if (!usesJournal(cfg, kid)) {
@@ -33,7 +36,8 @@ export function mountWeekly(el, { kid, arg }) {
     return () => {};
   }
 
-  const editable = () => !mom && current;
+  // 這週可以先寫草稿；上週在交之前（週二交：到週一為止）還可以寫、按完成
+  const editable = () => !mom && (current || inWindow);
   const textOf = (c) => (c in texts ? texts[c] : (((weekly && weekly.sections) || {})[c] || {}).text || '');
 
   function refresh(c, reset) {
@@ -77,13 +81,13 @@ export function mountWeekly(el, { kid, arg }) {
   function statusHtml() {
     const any = cats.some((c) => filled(textOf(c.category)));
     const done = weekly && weekly.status === 'done';
-    const weekend = isWeekend(week, today);
+    const weekend = inWindow;
     const pts = Number(cfg.weeklyPoints) || 0;
     let msg;
     if (done) msg = `<p><strong>✓ 整理好了${weekly.awarded ? `　+${weekly.awarded} ⭐` : ''}</strong></p><p class="muted small">${esc(weeklyPage(prompts).doneMessage)}</p>`;
-    else if (!editable()) msg = `<p class="muted">${mom ? '還沒完成' : '這週已經過去了'}</p>`;
-    else if (!weekend) msg = `<p class="muted small">週六、週日可以按「完成」${pts ? `（+${pts} 點）` : ''}。現在可以先寫，會自動存起來。</p>`;
-    else msg = `<p class="muted small">${any ? `寫好了就按完成${pts ? `，+${pts} 點` : ''}` : '至少寫一類課就可以完成'}</p>`;
+    else if (!editable()) msg = `<p class="muted">${mom ? '還沒完成' : `已經過了交的時間（${DUE_LABEL[due]}）`}</p>`;
+    else if (!weekend) msg = `<p class="muted small">${WINDOW_LABEL[due]}可以按「完成」${pts ? `（+${pts} 點）` : ''}。現在可以先寫，會自動存起來。</p>`;
+    else msg = `<p class="muted small">${any ? `寫好了就按完成${pts ? `，+${pts} 點` : ''}` : '至少寫一類課就可以完成'}${!current ? `<br>⏰ ${DUE_LABEL[due]} 00:00 前要按完成，之後就不能改了` : ''}</p>`;
     return `<section class="card wstatus no-print">${msg}
       <div class="btn-row">
         ${any ? '<button class="btn btn-ghost" data-act="copy">📋 複製</button><button class="btn btn-ghost" data-act="print">🖨️ 列印</button>' : ''}
