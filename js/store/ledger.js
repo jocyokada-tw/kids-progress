@@ -20,7 +20,7 @@ export const addAdjustment = (kidId, amount, title) => addDoc(fcol('ledger'), {
 });
 
 // ---------- 讀得少一點（資料多了以後首頁才不會變慢） ----------
-// 需要索引 ledger(kidId, createdAt desc)、ledger(kidId, date)（firestore.indexes.json）。
+// 需要索引 ledger(kidId, createdAt desc)、ledger(kidId, date)、ledger(kidId, amount)（加總用）（firestore.indexes.json）。
 // 索引還沒建好時（failed-precondition）自動改回讀全部，畫面照常可用。
 const noIndex = (e) => e && e.code === 'failed-precondition';
 
@@ -30,22 +30,36 @@ const noIndex = (e) => e && e.code === 'failed-precondition';
  */
 export function watchBalance(kidId, cb, onErr) {
   const key = `kp.balance.${kidId}`;
-  try { const v = localStorage.getItem(key); if (v != null) cb(Number(v)); } catch {}
-  let stopped = false, seq = 0, unsub = () => {};
+  let shownCache = false;
+  try { const v = localStorage.getItem(key); if (v != null) { cb(Number(v)); shownCache = true; } } catch {}
+  let stopped = false, seq = 0, unsub = () => {}, fellBack = false, shown = false;
   const q = query(fcol('ledger'), where('kidId', '==', kidId));
   const save = (v) => { try { localStorage.setItem(key, String(v)); } catch {} cb(v); };
+  // 退路：伺服器加總不能用（例如索引還沒建好）時，改回讀全部紀錄自己加總，確保一定有數字
+  const fallback = () => {
+    if (fellBack || stopped) return;
+    fellBack = true;
+    unsub();
+    unsub = watchLedger(kidId, ({ balance }) => { if (!stopped) save(balance); }, onErr);
+  };
   const refresh = async () => {
+    if (fellBack) return;
     const s = ++seq;
     try {
       const r = await getAggregateFromServer(q, { total: sum('amount') });
-      if (!stopped && s === seq) save(Number(r.data().total) || 0);
-    } catch (e) { if (e && e.code !== 'unavailable') console.warn('balance', e); }   // 離線：保留上次的數字
+      if (!stopped && s === seq) { shown = true; save(Number(r.data().total) || 0); }
+    } catch (e) {
+      // 離線：有上次的數字就先保留（連線後會再加總）；連上次的數字都沒有，就改讀手機裡的紀錄
+      if (e && e.code === 'unavailable' && (shownCache || shown)) return;
+      console.warn('balance: 改回讀全部', e);
+      fallback();
+    }
   };
   // 變動訊號：只聽最新的一筆，有新紀錄就重新加總
   // （等伺服器確認寫入後才加總，避免剛按下去、還沒存到伺服器時算到舊的總數）
   unsub = onSnapshot(query(q, orderBy('createdAt', 'desc'), limit(1)), { includeMetadataChanges: true }, (snap) => { if (!snap.metadata.hasPendingWrites) refresh(); }, (e) => {
     if (!noIndex(e)) return onErr(e);
-    unsub = watchLedger(kidId, ({ balance }) => { if (!stopped) save(balance); }, onErr);   // 索引還沒建好：照舊讀全部
+    fallback();   // 索引還沒建好：照舊讀全部
   });
   return () => { stopped = true; unsub(); };
 }
