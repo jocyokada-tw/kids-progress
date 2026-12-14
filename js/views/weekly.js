@@ -4,7 +4,7 @@ import { go } from '../router.js';
 import { todayStr, labelMD, weekStart, addDays, isDateStr } from '../utils/date.js';
 import { journalSettings, usesJournal, categoryOf } from '../utils/journal.js';
 import { weekClasses, notesFor, needsLowPressure, pickStarters, starterInsert, weeklyPage, weeklyDueOf, inWeeklyWindow, activeWeek, DUE_LABEL, WINDOW_LABEL } from '../utils/weekly.js';
-import { watchNotes, loadPrompts, watchWeekly, watchWeeklies, saveWeeklyText, setWeeklyStatus, watchCustomStarters, saveCustomStarters } from '../store/journal.js';
+import { watchNotesRange, loadPrompts, watchWeekly, watchWeeklies, saveWeeklyText, setWeeklyStatus, watchCustomStarters, saveCustomStarters } from '../store/journal.js';
 
 const filled = (s) => typeof s === 'string' && s.trim().length > 0;
 export const weekLabel = (w) => `${labelMD(w).replace(/（.）/, '')}–${labelMD(addDays(w, 6)).replace(/（.）/, '')}`;
@@ -210,7 +210,7 @@ export function mountWeekly(el, { kid, arg }) {
 
   const flush = () => { document.removeEventListener('visibilitychange', onHide); flushAll(); };
   const unsubs = [
-    watchNotes(kid, (l) => { notes = l; draw(); }, (e) => showError(e, '讀取小記')),
+    watchNotesRange(kid, week, addDays(week, 6), (l) => { notes = l; draw(); }, (e) => showError(e, '讀取小記')),   // 只讀那一週
     watchWeekly(kid, week, (w) => { weekly = w; draw(); }, (e) => showError(e, '讀取整理')),
     watchWeeklies(kid, (l) => { weeklies = l; if (built) draw(); }, (e) => showError(e, '讀取整理')),
     watchCustomStarters(kid, (l) => { customs = l; }, () => {})

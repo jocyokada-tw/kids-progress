@@ -1,10 +1,10 @@
 import { isMom, member, memberName } from '../state.js';
 import { esc, modal, toast, showError, chipRadios, confirmDialog } from '../ui.js';
 import { go } from '../router.js';
-import { watchLedger, addAdjustment, LEDGER_TYPES } from '../store/ledger.js';
+import { watchBalance, watchLedgerRecent, watchLedgerMonth, addAdjustment, LEDGER_TYPES } from '../store/ledger.js';
 import { watchPendingItems } from '../store/checklist.js';
 import { watchRewards, watchRedemptions, requestRedemption, cancelRedemption, approveRedemption, rejectRedemption } from '../store/rewards.js';
-import { labelMD, labelTime } from '../utils/date.js';
+import { labelMD, labelTime, todayStr } from '../utils/date.js';
 import { goalHtml } from './goal.js';
 import { feature } from '../features.js';
 import { needOnline } from '../net.js';
@@ -15,6 +15,18 @@ const STATUS = { pending: '申請中', approved: '已兌換', rejected: '媽媽�
 export function mountPoints(el, { kid }) {
   const mom = isMom();
   let ledger = null, pendingItems = [], rewards = [], redemptions = [];
+  // 點數紀錄：先讀最近 50 筆，「看更早的紀錄」再往前載入；選了月份就讀那個月的全部
+  let balance = null, rows = null, more = false, syncing = false, pageN = 50, unsubList = () => {};
+  const PAGE = 50, MORE = 100;
+  const syncLedger = () => { ledger = balance == null ? null : { balance, list: rows || [] }; };
+  const subList = (keep = false) => {
+    unsubList(); if (!keep) rows = null;
+    unsubList = month === 'all'
+      ? watchLedgerRecent(kid, pageN, (d) => { rows = d.list; more = d.more; syncing = d.syncing; syncLedger(); draw(); }, (e) => showError(e, '讀取點數紀錄'))
+      : watchLedgerMonth(kid, month, (l) => { rows = l; more = false; syncing = false; syncLedger(); draw(); }, (e) => showError(e, '讀取點數紀錄'));
+  };
+  // 月份選單：最近 24 個月
+  const MONTHS = (() => { const t = todayStr(); let y = +t.slice(0, 4), m = +t.slice(5, 7); const out = []; for (let i = 0; i < 24; i++) { out.push(`${y}-${String(m).padStart(2, '0')}`); if (--m === 0) { m = 12; y--; } } return out; })();
   let tab = 'ledger', type = 'all', month = 'all';
 
   const reservedSum = () => redemptions.filter((r) => r.status === 'pending').reduce((s, r) => s + r.cost, 0);
@@ -81,8 +93,8 @@ export function mountPoints(el, { kid }) {
   }
 
   function ledgerHtml() {
-    const months = [...new Set(ledger.list.map((e) => (e.date || '').slice(0, 7)).filter(Boolean))].sort().reverse();
-    const list = ledger.list.filter((e) => (type === 'all' || e.type === type) && (month === 'all' || (e.date || '').startsWith(month)));
+    const months = MONTHS;
+    const list = (rows || []).filter((e) => type === 'all' || e.type === type);
     const sumIn = list.filter((e) => e.amount > 0).reduce((s, e) => s + e.amount, 0);
     const sumOut = list.filter((e) => e.amount < 0).reduce((s, e) => s + e.amount, 0);
     return `
@@ -93,7 +105,7 @@ export function mountPoints(el, { kid }) {
           ${months.map((m) => `<option value="${m}" ${m === month ? 'selected' : ''}>${m.replace('-', ' 年 ')} 月</option>`).join('')}
         </select>
       </div>
-      <p class="muted small">共 ${list.length} 筆｜獲得 +${sumIn}${sumOut ? `｜扣除 ${sumOut}` : ''}</p>
+      ${rows === null ? '<p class="empty">載入中…</p>' : syncing ? '<p class="muted small">同步中…</p>' : `<p class="muted small">${month === 'all' && more ? `最近 ${rows.length} 筆中，` : ''}共 ${list.length} 筆｜獲得 +${sumIn}${sumOut ? `｜扣除 ${sumOut}` : ''}</p>`}
       ${list.length ? `<ul class="ledger">${list.map((e) => `
         <li class="ledger-row">
           <div class="ledger-main">
@@ -101,7 +113,8 @@ export function mountPoints(el, { kid }) {
             <div class="muted small">${e.date ? labelMD(e.date) : ''}・${LEDGER_TYPES[e.type] || e.type}・入帳 ${labelTime(e.createdAt)}</div>
           </div>
           <span class="amount ${e.amount < 0 ? 'neg' : 'pos'}">${e.amount > 0 ? '+' : ''}${e.amount}</span>
-        </li>`).join('')}</ul>` : '<p class="empty">沒有紀錄</p>'}`;
+        </li>`).join('')}</ul>` : rows === null ? '' : '<p class="empty">沒有紀錄</p>'}
+      ${month === 'all' && more && !syncing ? `<button class="btn btn-ghost btn-block" data-act="moreLedger">看更早的紀錄 ▼</button>` : ''}`;
   }
 
   function redeemHtml() {
@@ -110,7 +123,7 @@ export function mountPoints(el, { kid }) {
 
   el.addEventListener('change', (e) => {
     if (e.target.name === 'type') { type = e.target.value; draw(); }
-    if (e.target.name === 'month') { month = e.target.value; draw(); }
+    if (e.target.name === 'month') { month = e.target.value; pageN = PAGE; subList(); draw(); }
   });
 
   el.addEventListener('click', async (e) => {
@@ -120,6 +133,7 @@ export function mountPoints(el, { kid }) {
     try {
       switch (b.dataset.act) {
         case 'tab': tab = b.dataset.tab; draw(); break;
+        case 'moreLedger': pageN += MORE; b.disabled = true; b.textContent = '載入中…'; subList(true); break;
         case 'manage': go('/settings'); break;
         case 'redeem': {
           const rw = rewards.find((x) => x.id === id);
@@ -178,11 +192,12 @@ export function mountPoints(el, { kid }) {
   });
 
   const unsubs = [
-    watchLedger(kid, (d) => { ledger = d; draw(); }, (e) => showError(e, '讀取點數')),
+    watchBalance(kid, (v) => { balance = v; syncLedger(); draw(); }, (e) => showError(e, '讀取點數')),
     watchPendingItems(kid, (l) => { pendingItems = l; draw(); }, (e) => showError(e)),
     watchRewards((l) => { rewards = l; draw(); }, (e) => showError(e, '讀取兌換項目')),
     watchRedemptions(kid, (l) => { redemptions = l; draw(); }, (e) => showError(e, '讀取兌換紀錄'))
   ];
+  subList();
   draw();
-  return () => unsubs.forEach((u) => u());
+  return () => { unsubs.forEach((u) => u()); unsubList(); };
 }

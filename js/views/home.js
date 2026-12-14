@@ -1,7 +1,7 @@
 import { state, isMom, member } from '../state.js';
 import { esc, showError } from '../ui.js';
 import { go } from '../router.js';
-import { watchLedger } from '../store/ledger.js';
+import { watchBalance } from '../store/ledger.js';
 import { watchPendingItems } from '../store/checklist.js';
 import { watchPendingTasks, watchUnscheduled, watchDue } from '../store/tasks.js';
 import { getItemOnce } from '../store/checklist.js';
@@ -14,7 +14,7 @@ import { feature } from '../features.js';
 import { watchPendingRedemptions } from '../store/rewards.js';
 import { mountPushCard, shouldPromptPush } from './push-card.js';
 import { journalSettings, usesJournal, writableDates, isClassDay, catsOn, needsWriting } from '../utils/journal.js';
-import { watchNotes, watchWeekly } from '../store/journal.js';
+import { watchNotesRange, watchWeekly } from '../store/journal.js';
 import { weekClasses, activeWeek, weeklyDueOf, DUE_LABEL } from '../utils/weekly.js';
 import { noteStatus } from './journal.js';
 import { careSettings, usesCare, morningDone, eveningDone } from '../utils/care.js';
@@ -82,7 +82,8 @@ export function mountHome(el, { kid }) {
 
   const goal = member(kid).goal;
   const unsubs = [
-    watchLedger(kid, ({ balance }) => {
+    // 目前點數：伺服器加總（不用把每一筆紀錄都讀進手機）
+    watchBalance(kid, (balance) => {
       $('#balance').textContent = balance;
       const g = feature('rewards') ? goalHtml(goal, balance) : '';
       $('#goal').hidden = !g;
@@ -136,7 +137,8 @@ export function mountHome(el, { kid }) {
   const jcfg = journalSettings(state.settings);
   if (usesJournal(jcfg, kid)) {
     const jdates = writableDates(jcfg, kid, today);
-    unsubs.push(watchNotes(kid, (notes) => {
+    // 只讀這週的小記（首頁只需要這週的狀態）
+    unsubs.push(watchNotesRange(kid, weekStart(today), today, (notes) => {
       const by = new Map(notes.map((n) => [n.date, n]));
       const open = jdates.filter((d) => needsWriting(by.get(d), catsOn(jcfg, kid, d)));
       const classToday = isClassDay(jcfg, kid, today);
