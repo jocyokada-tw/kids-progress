@@ -21,6 +21,21 @@ export function watchNotes(kidId, cb, onErr) {
     (s) => cb(docs(s).sort((a, b) => b.date.localeCompare(a.date) || tsMillis(b.updatedAt) - tsMillis(a.updatedAt))), onErr);
 }
 
+const sortNotes = (l) => l.sort((a, b) => b.date.localeCompare(a.date) || tsMillis(b.updatedAt) - tsMillis(a.updatedAt));
+/**
+ * 一段期間的小記（新的在前）。首頁、記事錄整理只需要這幾天的，不用把全部讀進手機。
+ * 需要索引 classNotes(kidId, date)；還沒建好時自動改回讀全部再篩選。
+ */
+export function watchNotesRange(kidId, from, to, cb, onErr) {
+  let unsub = onSnapshot(query(fcol('classNotes'), where('kidId', '==', kidId), where('date', '>=', from), where('date', '<=', to)),
+    (s) => cb(sortNotes(docs(s))),
+    (e) => {
+      if (!(e && e.code === 'failed-precondition')) return onErr(e);
+      unsub = watchNotes(kidId, (l) => cb(l.filter((n) => n.date >= from && n.date <= to)), onErr);
+    });
+  return () => unsub();
+}
+
 /** 孩子儲存（只寫孩子可以寫的欄位） */
 export function saveNote(kidId, date, data) {
   const clean = {};

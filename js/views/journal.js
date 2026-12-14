@@ -3,7 +3,7 @@ import { esc, toast, showError, confirmDialog } from '../ui.js';
 import { go } from '../router.js';
 import { todayStr, labelMD, labelRelative, weekStart, addDays } from '../utils/date.js';
 import { journalSettings, usesJournal, classesOn, isClassDay, isLightDay, writableDates, canWrite, levelOf, pointsFor, feelingInText, categoryOf, MOOD_EMOJI, noteClasses, classLevels, notePoints, dayProgress, catsOn, CLASS_FIELDS, needsWriting } from '../utils/journal.js';
-import { watchNotes, saveNote, setMomComment, loadPrompts, noteId } from '../store/journal.js';
+import { watchNotes, watchNotesRange, saveNote, setMomComment, loadPrompts, noteId } from '../store/journal.js';
 import { weekSummary, sensitiveHints, activeWeek, weeklyDueOf } from '../utils/weekly.js';
 
 export const LEVEL_LABEL = { basic: '基本', advanced: '進階', full: '完整' };
@@ -31,6 +31,7 @@ export function mountJournal(el, { kid, arg }) {
   let prompts = null, notes = null;
   let date = arg && canWrite(cfg, kid, arg, today) ? arg : (isClassDay(cfg, kid, today) ? today : null);
   let editing = false, draft = null, more = new Set(), showOld = false;
+  let oldNotes = null, unsubOld = null;   // 以前的小記：要看的時候才讀（資料多了以後畫面才不會變慢）
 
   if (!usesJournal(cfg, kid)) {
     el.innerHTML = `<div class="page-head"><h1>📝 課後小記</h1></div>
@@ -220,8 +221,17 @@ export function mountJournal(el, { kid, arg }) {
       </section>`;
   }
 
+  // 以前的小記（這週以外的），按了才讀
+  const loadOld = () => {
+    if (unsubOld) return;
+    unsubOld = watchNotes(kid, (l) => { oldNotes = l.filter((n) => !dates.includes(n.date)); redraw(); }, (e) => showError(e, '讀取小記'));
+  };
   function history() {
-    const old = (notes || []).filter((n) => !dates.includes(n.date));
+    if (oldNotes === null) {
+      return `<section class="card"><button class="row-btn" data-act="toggleOld" aria-expanded="${showOld}">
+        <span class="grow"><strong>📚 以前的小記</strong></span><span class="muted">${showOld ? '載入中…' : '▼ 展開'}</span></button></section>`;
+    }
+    const old = oldNotes;
     if (!old.length) return '';
     return `<section class="card"><button class="row-btn" data-act="toggleOld" aria-expanded="${showOld}">
       <span class="grow"><strong>📚 以前的小記</strong> <span class="muted small">${old.length} 篇</span></span><span class="muted">${showOld ? '▲ 收起' : '▼ 展開'}</span></button></section>
@@ -248,9 +258,10 @@ export function mountJournal(el, { kid, arg }) {
 
   function momView() {
     const thisWeek = dates.map((d) => summary(noteOf(d), false, d)).reverse().join('');
-    const old = (notes || []).filter((n) => !dates.includes(n.date));
+    const old = oldNotes || [];
     return `${momSummary()}${thisWeek || '<section class="card"><p class="empty">這週還沒有要寫小記的課</p></section>'}
-      ${old.length ? `<h2 class="section-title">以前的小記</h2>${old.slice(0, 30).map((n) => summary(n, false)).join('')}` : ''}`;
+      ${oldNotes === null ? `<button class="btn btn-ghost btn-block" data-act="toggleOld">📚 ${showOld ? '載入中…' : '看以前的小記'}</button>`
+        : old.length ? `<h2 class="section-title">以前的小記 <span class="muted small">${old.length} 篇</span></h2>${old.slice(0, 30).map((n) => summary(n, false)).join('')}` : '<p class="empty">沒有以前的小記</p>'}`;
   }
 
   // ---- 事件 ----
@@ -304,7 +315,7 @@ export function mountJournal(el, { kid, arg }) {
         case 'detail': draft[c].moodDetail = draft[c].moodDetail === v ? '' : v; break;
         case 'reason': if (draft[c].boringReason !== v) draft[c].boringAnswer = ''; draft[c].boringReason = v; break;
         case 'more': more.add(c); break;
-        case 'toggleOld': showOld = !showOld; break;
+        case 'toggleOld': showOld = mom ? true : !showOld; if (showOld) loadOld(); break;
         case 'edit': startEdit(b.dataset.date); break;
         case 'skip': {
           if (!(await confirmDialog('今天休息，不寫小記？\n休息不會扣點，這週內想寫還是可以回來寫。', { okLabel: '今天休息' }))) return;
@@ -338,7 +349,9 @@ export function mountJournal(el, { kid, arg }) {
     } catch (err) { showError(err, '儲存小記'); b.disabled = false; }
   });
 
-  const unsub = watchNotes(kid, (l) => { notes = l; draw(); }, (e) => showError(e, '讀取小記'));
+  // 只讀需要的幾週：這週（填寫、補寫）＋媽媽「連續幾週」提示要看的前幾週
+  const from = addDays(weekStart(today), -7 * (Math.max(1, Number(cfg.hintWeeks) || 2) - 1));
+  const unsub = watchNotesRange(kid, from, today, (l) => { notes = l; draw(); }, (e) => showError(e, '讀取小記'));
   loadPrompts().then((p) => { prompts = p; draw(); }).catch((e) => showError(e, '讀取提示'));
-  return () => unsub();
+  return () => { unsub(); unsubOld && unsubOld(); };
 }

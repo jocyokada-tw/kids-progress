@@ -1,5 +1,6 @@
 // 安全規則測試：cd tests && npm install && npm run test:rules
 import { test, before, after, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { initializeTestEnvironment, assertSucceeds, assertFails } from '@firebase/rules-unit-testing';
 import { doc, getDoc, setDoc, updateDoc, deleteDoc, writeBatch, collection, query, where, getDocs, serverTimestamp } from 'firebase/firestore';
@@ -462,4 +463,23 @@ test('媽媽補登：只有媽媽能標成補登、核可；孩子的裝置不�
   await assertFails(updateDoc(a, { done: true, doneAt: serverTimestamp(), review: 'pending', backfilled: true }));
   await assertSucceeds(updateDoc(doc(db('mom'), F, 'items/kidA_2026-11-08_t1'), { done: true, doneAt: at, review: 'approved', late: false, awarded: 3, backfilled: true, backfillNote: '忘了按' }));
   await assertFails(setDoc(doc(db('a'), F, 'ledger/backfill_kidA_2026-11-08_t1'), { kidId: 'kidA', amount: 3, type: 'task', title: 'x' }));
+});
+
+test('點數加總、最近幾筆、某個月：孩子只能查自己的', async () => {
+  const { getAggregateFromServer, sum, orderBy, limit } = await import('firebase/firestore');
+  await env.withSecurityRulesDisabled(async (c) => {
+    const d = c.firestore();
+    await setDoc(doc(d, F, 'ledger/a1'), { kidId: 'kidA', amount: 3, type: 'task', title: 'x', date: '2026-12-01', createdAt: new Date('2026-12-01') });
+    await setDoc(doc(d, F, 'ledger/a2'), { kidId: 'kidA', amount: -1, type: 'adjust', title: 'y', date: '2026-12-02', createdAt: new Date('2026-12-02') });
+    await setDoc(doc(d, F, 'ledger/b1'), { kidId: 'kidB', amount: 9, type: 'task', title: 'z', date: '2026-12-01', createdAt: new Date('2026-12-01') });
+  });
+  const a = db('a');
+  const qa = query(collection(a, F, 'ledger'), where('kidId', '==', 'kidA'));
+  const r = await assertSucceeds(getAggregateFromServer(qa, { total: sum('amount') }));
+  assert.equal(r.data().total, 2);
+  await assertSucceeds(getDocs(query(qa, orderBy('createdAt', 'desc'), limit(1))));
+  await assertSucceeds(getDocs(query(qa, where('date', '>=', '2026-12-01'), where('date', '<=', '2026-12-31'))));
+  await assertFails(getAggregateFromServer(query(collection(a, F, 'ledger'), where('kidId', '==', 'kidB')), { total: sum('amount') }));
+  await assertFails(getDocs(query(collection(a, F, 'ledger'), orderBy('createdAt', 'desc'), limit(1))));   // 沒有限定孩子
+  await assertSucceeds(getDocs(query(collection(a, F, 'classNotes'), where('kidId', '==', 'kidA'), where('date', '>=', '2026-12-01'), where('date', '<=', '2026-12-31'))));
 });
